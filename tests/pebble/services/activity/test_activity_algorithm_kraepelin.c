@@ -240,6 +240,8 @@ static uint32_t s_activity_next_resting_calories;
 static uint32_t s_activity_next_heart_rate_bpm;
 static uint32_t s_activity_next_heart_rate_zone;
 static uint32_t s_activity_next_heart_rate_heart_rate_total_weight_x100;
+static uint8_t s_spo2_pending_percent;
+static uint8_t s_spo2_pending_quality;
 
 uint32_t activity_metrics_prv_get_steps(void) {
   return 0;
@@ -273,8 +275,15 @@ void activity_metrics_prv_get_median_hr_bpm(int32_t *median, int32_t *total_weig
 }
 
 void activity_metrics_prv_get_spo2_sample(uint8_t *percent_out, uint8_t *quality_out) {
-  *percent_out = 0;
-  *quality_out = 0;
+  *percent_out = s_spo2_pending_percent;
+  *quality_out = s_spo2_pending_quality;
+  s_spo2_pending_percent = 0;
+  s_spo2_pending_quality = 0;
+}
+
+void activity_metrics_prv_peek_spo2_sample(uint8_t *percent_out, uint8_t *quality_out) {
+  *percent_out = s_spo2_pending_percent;
+  *quality_out = s_spo2_pending_quality;
 }
 
 void activity_metrics_prv_reset_hr_stats(void) {
@@ -485,6 +494,8 @@ void test_activity_algorithm_kraepelin__initialize(void) {
   s_activity_next_active_calories = 0;
   s_activity_next_heart_rate_bpm = 0;
   s_activity_next_heart_rate_zone = 0;
+  s_spo2_pending_percent = 0;
+  s_spo2_pending_quality = 0;
   s_kalg_sleep_start_utc = 0;
   s_kalg_sleep_m = 0;
   s_alg_next_walk = (struct pbl_kraepelin_step_activity){};
@@ -726,6 +737,29 @@ void test_activity_algorithm_kraepelin__get_minute_heart_rate(void) {
   for (int i = 0; i < num_minutes; i++) {
     cl_assert_equal_i(bpm[num_empty + i], minute_data[i].heart_rate_bpm);
   }
+}
+
+// ---------------------------------------------------------------------------------------
+// Reading the in-progress minute must not consume its pending SpO2 sample.
+void test_activity_algorithm_kraepelin__get_minute_spo2(void) {
+  const time_t start_utc = pbl_realtime();
+  const time_t sample_minute = start_utc + PBL_SEC_PER_MIN;
+  s_spo2_pending_percent = 98;
+  s_spo2_pending_quality = 90;
+
+  pbl_realtime_set(sample_minute + 5);
+  uint8_t spo2[1] = {};
+  cl_assert(activity_algorithm_get_minute_spo2(spo2, PBL_ARRAY_SIZE(spo2), sample_minute));
+  cl_assert_equal_i(spo2[0], 98);
+
+  // The next minute handler consumes and persists the same reading.
+  pbl_realtime_set(sample_minute + PBL_SEC_PER_MIN);
+  AlgMinuteRecord minute_record = {};
+  activity_algorithm_minute_handler(pbl_realtime(), &minute_record);
+
+  memset(spo2, 0, sizeof(spo2));
+  cl_assert(activity_algorithm_get_minute_spo2(spo2, PBL_ARRAY_SIZE(spo2), sample_minute));
+  cl_assert_equal_i(spo2[0], 98);
 }
 
 // ---------------------------------------------------------------------------------------
