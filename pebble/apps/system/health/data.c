@@ -253,9 +253,22 @@ uint16_t health_data_spo2_get_today(HealthData *health_data, uint8_t *minute_spo
 void health_data_update_spo2_history(HealthData *health_data) {
 #ifdef CONFIG_HRM
   if (activity_prefs_spo2_is_enabled()) {
-    // Refresh the cached value from persisted history without opening a live sensor session.
-    uint8_t *minute_spo2 = app_malloc_check(ACTIVITY_MINUTE_HEART_RATE_MAX_MINUTES);
-    health_data_spo2_get_today(health_data, minute_spo2);
+    // Keep the latest reading available across midnight without changing today's chart range.
+    const uint16_t num_minutes = ACTIVITY_MINUTE_HEART_RATE_MAX_MINUTES;
+    const time_t now = pbl_realtime();
+    const time_t latest_minute = now - (now % PBL_SEC_PER_MIN);
+    const time_t utc_start = latest_minute - (num_minutes - 1) * PBL_SEC_PER_MIN;
+    uint8_t *minute_spo2 = app_malloc_check(num_minutes);
+    if (activity_get_minute_spo2(minute_spo2, num_minutes, utc_start)) {
+      for (uint16_t i = num_minutes; i > 0; i--) {
+        const uint8_t percent = minute_spo2[i - 1];
+        if (percent && percent <= 100) {
+          const time_t updated_at = utc_start + (time_t)(i - 1) * PBL_SEC_PER_MIN;
+          prv_update_spo2(health_data, percent, updated_at);
+          break;
+        }
+      }
+    }
     app_free(minute_spo2);
   }
 #else

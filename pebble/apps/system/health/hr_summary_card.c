@@ -216,7 +216,8 @@ static void prv_render_spo2(GContext *ctx, Layer *base_layer) {
 
   uint8_t percent = health_data_spo2_get_current_percent(data->health_data);
   const time_t spo2_updated = health_data_spo2_get_last_updated_timestamp(data->health_data);
-  if (spo2_updated < time_start_of_today() || spo2_updated > pbl_realtime()) {
+  const time_t now = pbl_realtime();
+  if (spo2_updated <= 0 || spo2_updated > now || now - spo2_updated >= PBL_SEC_PER_DAY) {
     percent = 0;
   }
   const GFont percent_font = fonts_get_system_font(SPO2_PERCENT_FONT_KEY);
