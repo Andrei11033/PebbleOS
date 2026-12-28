@@ -570,6 +570,30 @@ void activity_metrics_prv_get_spo2_sample(uint8_t *percent_out, uint8_t *quality
 }
 
 // --------------------------------------------------------------------------------------------
+void activity_metrics_prv_peek_spo2_sample(uint8_t *percent_out, uint8_t *quality_out) {
+  ActivityState *state = activity_private_state();
+  pbl_mutex_lock(&state->mutex, PBL_FOREVER);
+  *percent_out = state->spo2.pending_percent;
+  *quality_out = state->spo2.pending_quality;
+  pbl_mutex_unlock(&state->mutex);
+}
+
+// --------------------------------------------------------------------------------------------
+void activity_metrics_prv_update_spo2_sample(uint8_t percent, uint8_t quality) {
+  ActivityState *state = activity_private_state();
+  if (!state || percent == 0 || percent > 100) {
+    return;
+  }
+
+  pbl_mutex_lock(&state->mutex, PBL_FOREVER);
+  if (!state->spo2.pending_percent || quality >= state->spo2.pending_quality) {
+    state->spo2.pending_percent = percent;
+    state->spo2.pending_quality = quality;
+  }
+  pbl_mutex_unlock(&state->mutex);
+}
+
+// --------------------------------------------------------------------------------------------
 void activity_metrics_prv_reset_hr_stats(void) {
   ActivityState *state = activity_private_state();
   pbl_mutex_lock(&state->mutex, PBL_FOREVER);

@@ -43,9 +43,10 @@
  *
  * - 4: initial version;
  * - 5: added flags with the plugged_in and active bits;
- * - 6: added heart rate.
+ * - 6: added heart rate;
+ * - 7: added SpO2.
  */
-#define ALG_MINUTE_FILE_RECORD_VERSION 6
+#define ALG_MINUTE_FILE_RECORD_VERSION 7
 
 /**
  * @brief Minute file sample, version 5 fields.
@@ -90,6 +91,9 @@ typedef struct PBL_PACKED {
   // New fields added in version 6
   /** Median heart rate, in beats per minute, 0 if none. */
   uint8_t heart_rate_bpm;
+  // New fields added in version 7
+  /** SpO2 saturation, in percent, 0 if none. */
+  uint8_t spo2_percent;
 } AlgMinuteFileSample;
 
 /**
@@ -335,6 +339,18 @@ bool activity_algorithm_get_minute_history(HealthMinuteData *minute_data, uint32
  */
 bool activity_algorithm_get_minute_heart_rate(uint8_t *heart_rate_bpm, uint32_t num_minutes,
                                               time_t utc_start);
+
+/**
+ * @brief Get the SpO2 reading of each minute in a time range, reading the minute data once.
+ *
+ * @param[out] spo2_percent Array of @p num_minutes SpO2 percentages, one per minute from
+ * @p utc_start, 0 for minutes without a reading.
+ * @param num_minutes Number of minutes to fill in.
+ * @param utc_start UTC time of the first minute, rounded down to the minute.
+ * @return true on success.
+ */
+bool activity_algorithm_get_minute_spo2(uint8_t *spo2_percent, uint32_t num_minutes,
+                                        time_t utc_start);
 
 /**
  * @brief Dump the minute file base64-encoded with PBL_LOG.

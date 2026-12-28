@@ -822,6 +822,12 @@ void activity_metrics_prv_reset_hr_stats(void);
  */
 void activity_metrics_prv_get_spo2_sample(uint8_t *percent_out, uint8_t *quality_out);
 
+/** @brief Read the pending SpO2 sample without consuming it. */
+void activity_metrics_prv_peek_spo2_sample(uint8_t *percent_out, uint8_t *quality_out);
+
+/** @brief Keep the best valid SpO2 sample pending for the current minute. */
+void activity_metrics_prv_update_spo2_sample(uint8_t percent, uint8_t quality);
+
 /**
  * @brief Add a heart rate sample to the median.
  *

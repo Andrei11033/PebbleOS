@@ -6,9 +6,12 @@
 #include "card_view.h"
 #include "data.h"
 
+#include <pbl/kernel/time.h>
+
 #include <applib/app.h>
 #include <applib/app_malloc.h>
 #include <applib/ui/dialogs/expandable_dialog.h>
+#include <apps/system_app_ids.h>
 #include <pebble/services/activity/activity.h>
 #include <pebble/services/timeline/timeline.h>
 #include <popups/health_tracking_ui.h>
@@ -44,6 +47,7 @@ typedef struct HealthAppData {
 static void prv_tick_timer_handler(struct pbl_tm *tick_time, TimeUnits units_changed) {
   HealthAppData *health_app_data = app_state_get_user_data();
   health_data_update_step_derived_metrics(health_app_data->health_data);
+  health_data_update_spo2_history(health_app_data->health_data);
   health_card_view_mark_dirty(health_app_data->health_card_view);
 }
 

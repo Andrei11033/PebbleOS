@@ -33,6 +33,18 @@
 #include <pebble/services/light_level.h>
 #include <pebble/services/time.h>
 
+#define ALG_MINUTE_FILE_RECORD_VERSION_V6 6
+
+typedef struct PBL_PACKED {
+  AlgMinuteFileSampleV5 v5_fields;
+  uint8_t heart_rate_bpm;
+} AlgMinuteFileSampleV6;
+
+typedef struct PBL_PACKED {
+  AlgMinuteRecordHdr hdr;
+  AlgMinuteFileSampleV6 samples[ALG_MINUTES_PER_FILE_RECORD];
+} AlgMinuteFileRecordV6;
+
 PBL_LOG_MODULE_DECLARE(service_activity, CONFIG_SERVICE_ACTIVITY_LOG_LEVEL);
 
 // NOTE: This file is called "activity_sleep" for legacy reasons. A better name now would be
@@ -281,17 +293,30 @@ static bool prv_read_minute_file_record(struct pbl_settings_file *file,
     return false;
   }
 
-  // Check the contents and process it
-  if (info->val_len != sizeof(*chunk)) {
-    return false;
+  if (info->val_len == sizeof(*chunk)) {
+    pbl_settings_read_val(file, chunk, sizeof(*chunk));
+    return chunk->hdr.version == ALG_MINUTE_FILE_RECORD_VERSION;
   }
-  pbl_settings_read_val(file, chunk, sizeof(*chunk));
 
-  // Skip invalid keys
-  if (chunk->hdr.version != ALG_MINUTE_FILE_RECORD_VERSION) {
+  if (info->val_len != sizeof(AlgMinuteFileRecordV6)) {
     return false;
   }
 
+  AlgMinuteFileRecordV6 old_chunk;
+  pbl_settings_read_val(file, &old_chunk, sizeof(old_chunk));
+  if (old_chunk.hdr.version != ALG_MINUTE_FILE_RECORD_VERSION_V6) {
+    return false;
+  }
+
+  chunk->hdr = old_chunk.hdr;
+  chunk->hdr.version = ALG_MINUTE_FILE_RECORD_VERSION;
+  chunk->hdr.sample_size = sizeof(AlgMinuteFileSample);
+  for (uint32_t i = 0; i < ALG_MINUTES_PER_FILE_RECORD; i++) {
+    chunk->samples[i] = (AlgMinuteFileSample){
+      .v5_fields = old_chunk.samples[i].v5_fields,
+      .heart_rate_bpm = old_chunk.samples[i].heart_rate_bpm,
+    };
+  }
   return true;
 }
 
@@ -396,16 +421,24 @@ typedef struct {
 static bool prv_minute_file_rewrite_cb(void *key_arg, size_t key_len, void *val_arg,
                                        size_t value_len, void *context_arg) {
   AlgMinuteFileRewriteContext *context = (AlgMinuteFileRewriteContext *)context_arg;
-  AlgMinuteFileRecord *val = (AlgMinuteFileRecord *)val_arg;
-  uint32_t key = *(uint32_t *)key_arg;
+  if (key_len != sizeof(uint32_t) || value_len < sizeof(AlgMinuteRecordHdr)) {
+    return false;
+  }
+  uint32_t key;
+  memcpy(&key, key_arg, sizeof(key));
+  const AlgMinuteRecordHdr *hdr = (const AlgMinuteRecordHdr *)val_arg;
 
-  if (val->hdr.version != ALG_MINUTE_FILE_RECORD_VERSION) {
-    PBL_LOG_DBG("Dropping key %" PRIu32 ", invalid version of %" PRIu16 "", key, val->hdr.version);
+  const bool current_record =
+      value_len == sizeof(AlgMinuteFileRecord) && hdr->version == ALG_MINUTE_FILE_RECORD_VERSION;
+  const bool previous_record = value_len == sizeof(AlgMinuteFileRecordV6) &&
+                               hdr->version == ALG_MINUTE_FILE_RECORD_VERSION_V6;
+  if (!current_record && !previous_record) {
+    PBL_LOG_DBG("Dropping key %" PRIu32 ", invalid version of %" PRIu16 "", key, hdr->version);
     return false;
   }
 
   if (key < context->oldest_valid_key || key > context->newest_valid_key) {
-    PBL_LOG_DBG("Dropping key %" PRIu32 ", record UTC of %" PRIu32 "", key, val->hdr.time_utc);
+    PBL_LOG_DBG("Dropping key %" PRIu32 ", record UTC of %" PRIu32 "", key, hdr->time_utc);
     return false;
   }
 
@@ -508,6 +541,7 @@ static void PBL_NOINLINE prv_set_file_minute_record_entry(AlgMinuteFileRecord *f
   // Put in this minute
   file_record->samples[sample_idx].v5_fields = data->base;
   file_record->samples[sample_idx].heart_rate_bpm = data->heart_rate_bpm;
+  file_record->samples[sample_idx].spo2_percent = data->spo2_percent;
   file_record->hdr.num_samples = sample_idx + 1;
 
   if (was_sleeping) {
@@ -1009,7 +1043,8 @@ void activity_algorithm_handle_accel(AccelRawData *data, uint32_t num_samples,
 // ------------------------------------------------------------------------------------
 // We use PBL_NOINLINE to reduce the stack requirements during the minute handler
 // Returns distance we traveled in the last minute, in mm.
-static uint32_t PBL_NOINLINE prv_fill_minute_record(time_t utc_sec, AlgMinuteDLSSample *m_rec) {
+static uint32_t PBL_NOINLINE prv_fill_minute_record(time_t utc_sec, AlgMinuteDLSSample *m_rec,
+                                                    bool consume_spo2) {
   uint16_t vmc;
   uint8_t orientation;
   bool still;
@@ -1054,7 +1089,11 @@ static uint32_t PBL_NOINLINE prv_fill_minute_record(time_t utc_sec, AlgMinuteDLS
   m_rec->heart_rate_zone = activity_metrics_prv_get_hr_zone();
 
   // Fill in any SpO2 reading taken this minute (0 = none)
-  activity_metrics_prv_get_spo2_sample(&m_rec->spo2_percent, &m_rec->spo2_quality);
+  if (consume_spo2) {
+    activity_metrics_prv_get_spo2_sample(&m_rec->spo2_percent, &m_rec->spo2_quality);
+  } else {
+    activity_metrics_prv_peek_spo2_sample(&m_rec->spo2_percent, &m_rec->spo2_quality);
+  }
 
   return minute_distance_mm;
 }
@@ -1074,7 +1113,7 @@ static void prv_activity_update_states(time_t utc_sec, AlgMinuteRecord *record_o
   // Fill in the minute data structure that we log
   record_out->utc_sec = utc_sec - PBL_SEC_PER_MIN; // this data is for the previous minute
   AlgMinuteDLSSample *m_rec = &record_out->data;
-  uint32_t minute_distance_mm = prv_fill_minute_record(utc_sec, m_rec);
+  uint32_t minute_distance_mm = prv_fill_minute_record(utc_sec, m_rec, true /*consume_spo2*/);
 
   prv_reset_state_minute_handler(m_rec);
 
@@ -1185,6 +1224,8 @@ typedef struct {
   HealthMinuteData *minute_data;
   //! When set, only heart rates are written here instead of minute_data, indexed from utc_start
   uint8_t *heart_rate_bpm;
+  //! When set, only SpO2 readings are written here instead of minute_data, indexed from utc_start
+  uint8_t *spo2_percent;
   uint32_t array_size;
 
   uint32_t oldest_key;
@@ -1202,7 +1243,7 @@ typedef struct {
 // newer than the caller wanted).
 static bool prv_insert_health_minute_record(AlgReadMinutesContext *context, time_t record_utc,
                                             AlgMinuteFileSampleV5 *base_fields,
-                                            uint8_t heart_rate_bpm) {
+                                            uint8_t heart_rate_bpm, uint8_t spo2_percent) {
   // Get the timestamp of the first minute we are returning in the caller's array
   time_t utc_start = context->utc_start;
   if (utc_start == 0) {
@@ -1235,6 +1276,11 @@ static bool prv_insert_health_minute_record(AlgReadMinutesContext *context, time
 
   if (context->heart_rate_bpm) {
     context->heart_rate_bpm[dst_index] = heart_rate_bpm;
+    return false;
+  }
+
+  if (context->spo2_percent) {
+    context->spo2_percent[dst_index] = spo2_percent;
     return false;
   }
 
@@ -1279,7 +1325,8 @@ static bool prv_read_minute_history_file_cb(struct pbl_settings_file *file,
   time_t minute_utc = chunk.hdr.time_utc;
   for (uint32_t i = 0; i < ALG_MINUTES_PER_FILE_RECORD; i++, minute_utc += PBL_SEC_PER_MIN) {
     bool done = prv_insert_health_minute_record(context, minute_utc, &chunk.samples[i].v5_fields,
-                                                chunk.samples[i].heart_rate_bpm);
+                                                chunk.samples[i].heart_rate_bpm,
+                                                chunk.samples[i].spo2_percent);
     if (done) {
       // Already newer than we need, return false to stop the search
       return false;
@@ -1315,7 +1362,8 @@ static void prv_read_minute_history_buffer(AlgReadMinutesContext *context) {
 
     time_t record_utc = cbuf_record->utc_sec;
     bool done = prv_insert_health_minute_record(context, record_utc, &cbuf_record->data.base,
-                                                cbuf_record->data.heart_rate_bpm);
+                                                cbuf_record->data.heart_rate_bpm,
+                                                cbuf_record->data.spo2_percent);
     if (done) {
       // we are done
       goto exit;
@@ -1329,9 +1377,9 @@ static void prv_read_minute_history_buffer(AlgReadMinutesContext *context) {
   if (seconds_into_minute > 0) {
     minute_utc -= seconds_into_minute;
     AlgMinuteDLSSample current_minute;
-    prv_fill_minute_record(minute_utc, &current_minute);
+    prv_fill_minute_record(minute_utc, &current_minute, false /*consume_spo2*/);
     prv_insert_health_minute_record(context, minute_utc, &current_minute.base,
-                                    current_minute.heart_rate_bpm);
+                                    current_minute.heart_rate_bpm, current_minute.spo2_percent);
   }
 
 exit:
@@ -1414,6 +1462,20 @@ bool activity_algorithm_get_minute_heart_rate(uint8_t *heart_rate_bpm, uint32_t 
   };
 
   memset(heart_rate_bpm, 0, num_minutes);
+  return prv_read_minutes(&context, utc_start);
+}
+
+// -------------------------------------------------------------------------------
+bool activity_algorithm_get_minute_spo2(uint8_t *spo2_percent, uint32_t num_minutes,
+                                        time_t utc_start) {
+  utc_start -= utc_start % PBL_SEC_PER_MIN;
+  AlgReadMinutesContext context = {
+    .spo2_percent = spo2_percent,
+    .array_size = num_minutes,
+    .utc_start = utc_start,
+  };
+
+  memset(spo2_percent, 0, num_minutes);
   return prv_read_minutes(&context, utc_start);
 }
 

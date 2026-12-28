@@ -64,6 +64,26 @@ void health_data_update_current_bpm(HealthData *health_data);
 //! @param health_data A pointer to the health data to use
 void health_data_update_hr_zone_minutes(HealthData *health_data);
 
+//! Get the latest SpO2 percentage
+//! @param health_data A pointer to the health data to use
+//! @return the latest accepted SpO2 percentage, or 0 if no reading is available
+uint8_t health_data_spo2_get_current_percent(HealthData *health_data);
+
+//! Get the timestamp of the latest SpO2 reading
+//! @param health_data A pointer to the health data to use
+//! @return the UTC timestamp of the latest reading, or 0 if none is available
+time_t health_data_spo2_get_last_updated_timestamp(HealthData *health_data);
+
+//! Get today's per-minute SpO2 history, ordered by local minute of day
+//! @param health_data A pointer to the health data to update with the latest saved reading
+//! @param minute_spo2 Output array with ACTIVITY_MINUTE_HEART_RATE_MAX_MINUTES entries
+//! @return Number of local minutes covered
+uint16_t health_data_spo2_get_today(HealthData *health_data, uint8_t *minute_spo2);
+
+//! Refresh the latest SpO2 reading from today's persisted history
+//! @param health_data A pointer to the health data to update
+void health_data_update_spo2_history(HealthData *health_data);
+
 //! Get the current step count
 //! @param health_data A pointer to the health data to use
 //! @return the current step count

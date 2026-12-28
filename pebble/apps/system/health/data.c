@@ -135,6 +135,10 @@ void health_data_update(HealthData *health_data) {
   //! HR related data
   health_data_update_current_bpm(health_data);
   health_data_update_hr_zone_minutes(health_data);
+
+#ifdef CONFIG_HRM
+  health_data_update_spo2_history(health_data);
+#endif
 }
 
 void health_data_update_step_derived_metrics(HealthData *health_data) {
@@ -167,6 +171,92 @@ void health_data_update_current_bpm(HealthData *health_data) {
     health_data->current_hr_bpm = health_service_peek_current_value(HealthMetricHeartRateRawBPM);
     health_data->hr_last_updated = current_hr_timestamp;
   }
+}
+
+static void prv_update_spo2(HealthData *health_data, uint8_t percent, time_t updated_at) {
+  if (percent && percent <= 100 && updated_at >= health_data->spo2_last_updated) {
+    health_data->current_spo2_percent = percent;
+    health_data->spo2_last_updated = updated_at;
+  }
+}
+
+uint8_t health_data_spo2_get_current_percent(HealthData *health_data) {
+  return health_data->current_spo2_percent;
+}
+
+time_t health_data_spo2_get_last_updated_timestamp(HealthData *health_data) {
+  return health_data->spo2_last_updated;
+}
+
+static void prv_overlay_current_spo2(HealthData *health_data, uint8_t *minute_spo2,
+                                     uint16_t num_minutes, time_t midnight, time_t now) {
+  if (!health_data->current_spo2_percent || health_data->current_spo2_percent > 100 ||
+      health_data->spo2_last_updated < midnight || health_data->spo2_last_updated > now) {
+    return;
+  }
+
+  const int minute = time_util_get_minute_of_day(health_data->spo2_last_updated);
+  if (minute < num_minutes) {
+    minute_spo2[minute] = health_data->current_spo2_percent;
+  }
+}
+
+uint16_t health_data_spo2_get_today(HealthData *health_data, uint8_t *minute_spo2) {
+  memset(minute_spo2, 0, ACTIVITY_MINUTE_HEART_RATE_MAX_MINUTES);
+
+  const time_t midnight = time_start_of_today();
+  const time_t now = pbl_realtime();
+  const uint16_t num_minutes = time_util_get_minute_of_day(now) + 1;
+  const uint32_t num_utc_minutes = ((now - midnight) / PBL_SEC_PER_MIN) + 1;
+  if (num_utc_minutes == num_minutes) {
+    if (!activity_get_minute_spo2(minute_spo2, num_minutes, midnight)) {
+      prv_overlay_current_spo2(health_data, minute_spo2, num_minutes, midnight, now);
+      return num_minutes;
+    }
+    for (uint16_t i = 0; i < num_minutes; i++) {
+      if (minute_spo2[i] > 100) {
+        minute_spo2[i] = 0;
+      } else if (minute_spo2[i]) {
+        prv_update_spo2(health_data, minute_spo2[i], midnight + (time_t)i * PBL_SEC_PER_MIN);
+      }
+    }
+    prv_overlay_current_spo2(health_data, minute_spo2, num_minutes, midnight, now);
+    return num_minutes;
+  }
+
+  uint8_t *utc_spo2 = app_malloc_check(num_utc_minutes);
+  if (!activity_get_minute_spo2(utc_spo2, num_utc_minutes, midnight)) {
+    app_free(utc_spo2);
+    prv_overlay_current_spo2(health_data, minute_spo2, num_minutes, midnight, now);
+    return num_minutes;
+  }
+
+  for (uint32_t i = 0; i < num_utc_minutes; i++) {
+    const time_t minute_utc = midnight + (time_t)i * PBL_SEC_PER_MIN;
+    const int minute = time_util_get_minute_of_day(minute_utc);
+    if (utc_spo2[i] > 100) {
+      continue;
+    }
+    if (utc_spo2[i] && minute < num_minutes) {
+      minute_spo2[minute] = utc_spo2[i];
+      prv_update_spo2(health_data, utc_spo2[i], minute_utc);
+    }
+  }
+  app_free(utc_spo2);
+  prv_overlay_current_spo2(health_data, minute_spo2, num_minutes, midnight, now);
+  return num_minutes;
+}
+
+void health_data_update_spo2_history(HealthData *health_data) {
+#ifdef CONFIG_HRM
+  if (activity_prefs_spo2_is_enabled()) {
+    uint8_t *minute_spo2 = app_malloc_check(ACTIVITY_MINUTE_HEART_RATE_MAX_MINUTES);
+    health_data_spo2_get_today(health_data, minute_spo2);
+    app_free(minute_spo2);
+  }
+#else
+  (void)health_data;
+#endif
 }
 
 uint16_t health_data_hr_get_today_bpm(uint8_t *minute_bpm) {

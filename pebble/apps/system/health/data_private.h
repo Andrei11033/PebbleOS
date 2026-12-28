@@ -34,9 +34,11 @@ typedef struct HealthData {
   uint32_t num_activity_sessions; //!< Number of activity sessions returned by the API
   ActivitySession activity_sessions[ACTIVITY_MAX_ACTIVITY_SESSIONS_COUNT]; //!< Activity sessions
 
-  int32_t current_hr_bpm; //!< Current BPM
-  int32_t resting_hr_bpm; //!< Resting BPM
-  time_t hr_last_updated; //!< Time at which HR data was last updated
+  int32_t current_hr_bpm;       //!< Current BPM
+  int32_t resting_hr_bpm;       //!< Resting BPM
+  time_t hr_last_updated;       //!< Time at which HR data was last updated
+  uint8_t current_spo2_percent; //!< Most recent accepted SpO2 reading, or 0 if unknown
+  time_t spo2_last_updated;     //!< UTC time of the most recent accepted SpO2 reading
 
   int32_t hr_zone1_minutes;
   int32_t hr_zone2_minutes;

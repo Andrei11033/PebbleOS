@@ -846,7 +846,7 @@ uint8_t activity_prefs_heart_get_zone3_threshold(void);
 bool activity_prefs_heart_rate_is_enabled(void);
 
 /**
- * @brief Check whether background SpO2 monitoring is enabled.
+ * @brief Check whether SpO2 monitoring is enabled and has a sampling interval.
  *
  * Declared regardless of @c CONFIG_HRM since the HRM manager gates sensor power on it.
  *
@@ -992,6 +992,18 @@ bool activity_get_minute_history(HealthMinuteData *minute_data, uint32_t *num_re
  */
 bool activity_get_minute_heart_rate(uint8_t *heart_rate_bpm, uint32_t num_minutes,
                                     time_t utc_start);
+
+/**
+ * @brief Get the SpO2 reading of each minute in a time range.
+ *
+ * @param[out] spo2_percent Array of @p num_minutes SpO2 percentages, one per minute from
+ * @p utc_start, 0 for minutes without a reading.
+ * @param num_minutes Number of minutes to fill in, at most
+ * @ref ACTIVITY_MINUTE_HEART_RATE_MAX_MINUTES.
+ * @param utc_start UTC time of the first minute, rounded down to the minute.
+ * @return true on success, false on failure.
+ */
+bool activity_get_minute_spo2(uint8_t *spo2_percent, uint32_t num_minutes, time_t utc_start);
 
 /** @brief Number of step averages per day, one per 15 minute interval. */
 #define ACTIVITY_NUM_METRIC_AVERAGES (4 * 24)

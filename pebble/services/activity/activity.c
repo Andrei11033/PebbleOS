@@ -402,12 +402,11 @@ PBL_T_STATIC void prv_spo2_subscription_cb(PebbleHRMEvent *hrm_event, void *cont
   // Stash the latest one for the next minute record, so a window that never reaches high
   // confidence still yields its last reading. Once a high-confidence reading came in, lower ones
   // no longer replace it, and enough high-confidence readings end the window early.
-  if (!hrm_event->spo2.invalid && !hrm_event->spo2.off_wrist && pct > 0) {
+  if (!hrm_event->spo2.invalid && !hrm_event->spo2.off_wrist && pct > 0 && pct <= 100) {
     const bool high_confidence = (confidence >= HRM_CONFIDENCE_HIGH);
     s_activity_state.spo2.num_valid_samples++;
     if (high_confidence || (s_activity_state.spo2.num_high_confidence_samples == 0)) {
-      s_activity_state.spo2.pending_percent = pct;
-      s_activity_state.spo2.pending_quality = protobuf_log_hr_quality(confidence, false);
+      activity_metrics_prv_update_spo2_sample(pct, protobuf_log_hr_quality(confidence, false));
     }
     if (high_confidence) {
       s_activity_state.spo2.num_high_confidence_samples++;
@@ -1509,6 +1508,43 @@ bool activity_get_minute_heart_rate(uint8_t *heart_rate_bpm, uint32_t num_minute
   const bool success = req->base.success;
   if (success) {
     memcpy(heart_rate_bpm, req->heart_rate_bpm, num_minutes);
+  }
+  pbl_free(req);
+  return success;
+}
+
+// ------------------------------------------------------------------------------------------------
+typedef struct {
+  ActivityBgRequest base;
+  uint32_t num_minutes;
+  time_t utc_start;
+  uint8_t spo2_percent[];
+} ActivityMinuteSpO2Request;
+
+static bool prv_get_minute_spo2_handler(ActivityBgRequest *base) {
+  ActivityMinuteSpO2Request *req = (ActivityMinuteSpO2Request *)base;
+  return activity_algorithm_get_minute_spo2(req->spo2_percent, req->num_minutes, req->utc_start);
+}
+
+bool activity_get_minute_spo2(uint8_t *spo2_percent, uint32_t num_minutes, time_t utc_start) {
+  if (!s_activity_initialized || num_minutes > ACTIVITY_MINUTE_HEART_RATE_MAX_MINUTES) {
+    return false;
+  }
+
+  ActivityMinuteSpO2Request *req = pbl_zalloc(sizeof(*req) + num_minutes);
+  if (!req) {
+    return false;
+  }
+  req->num_minutes = num_minutes;
+  req->utc_start = utc_start;
+
+  if (!prv_bg_request_run(&req->base, prv_get_minute_spo2_handler, 30 /*timeout_sec*/)) {
+    return false;
+  }
+
+  const bool success = req->base.success;
+  if (success) {
+    memcpy(spo2_percent, req->spo2_percent, num_minutes);
   }
   pbl_free(req);
   return success;

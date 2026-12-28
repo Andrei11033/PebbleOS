@@ -2350,7 +2350,8 @@ void activity_prefs_set_hrm_activity_tracking_enabled(bool enabled) {
 }
 
 bool activity_prefs_spo2_is_enabled(void) {
-  return s_activity_spo2_preferences.enabled;
+  return s_activity_spo2_preferences.enabled &&
+         activity_prefs_get_spo2_measurement_interval() != HRMonitoringInterval_Disabled;
 }
 
 // prv_pref_set runs prv_set_s_activity_spo2_preferences, which re-evaluates the sensor; writing
