@@ -18,12 +18,35 @@
 #include <apps/system/timeline/text_node.h>
 #include <pebble/services/activity/health_util.h>
 #include <pebble/services/clock.h>
+#include <pebble/services/time.h>
 #include <resource/resource_ids.auto.h>
 #include <shell/system_theme.h>
 
 // Compile-time display offset calculations
 #define HEALTH_X_OFFSET ((PBL_DISPLAY_WIDTH - LEGACY_2X_DISP_COLS) / 2)
 #define HEALTH_Y_OFFSET ((PBL_DISPLAY_HEIGHT - LEGACY_2X_DISP_ROWS) / 2)
+
+#define SPO2_PERCENT_FONT_KEY FONT_KEY_LECO_20_BOLD_NUMBERS
+
+#if PBL_DISPLAY_HEIGHT < 200
+#define SPO2_BOTTOM_MARGIN      5
+#define SPO2_TIMESTAMP_GAP      2
+#define SPO2_TIMESTAMP_FONT_KEY FONT_KEY_GOTHIC_14_BOLD
+#else
+#define SPO2_BOTTOM_MARGIN      13
+#define SPO2_TIMESTAMP_GAP      4
+#define SPO2_TIMESTAMP_FONT_KEY FONT_KEY_GOTHIC_18_BOLD
+#endif
+
+#define TIMESTAMP_HEIGHT 35
+
+static bool prv_spo2_is_enabled(void) {
+#ifdef CONFIG_HRM
+  return activity_prefs_spo2_is_enabled();
+#else
+  return false;
+#endif
+}
 
 typedef struct HealthHrSummaryCardData {
   HealthData *health_data;
@@ -81,6 +104,30 @@ static void prv_render_progress_bar(GContext *ctx, Layer *base_layer) {
                            HEALTH_PROGRESS_BAR_MAX_VALUE);
 }
 
+static int prv_get_spo2_percent_height(void) {
+  const GFont percent_font = fonts_get_system_font(SPO2_PERCENT_FONT_KEY);
+  return fonts_get_font_height(percent_font);
+}
+
+static int prv_get_spo2_percent_y(Layer *base_layer) {
+  const int content_indicator_height = PBL_IF_ROUND_ELSE(18, 11);
+  return base_layer->bounds.size.h - content_indicator_height - SPO2_BOTTOM_MARGIN -
+         prv_get_spo2_percent_height();
+}
+
+static int prv_get_spo2_vertical_shift(Layer *base_layer) {
+  if (!prv_spo2_is_enabled()) {
+    return 0;
+  }
+
+  // Move the HR content only as far as needed to fit the additional SpO2 value.
+  const int current_timestamp_y = PBL_IF_RECT_ELSE(130, 136) + HEALTH_Y_OFFSET;
+  const GFont timestamp_font = fonts_get_system_font(SPO2_TIMESTAMP_FONT_KEY);
+  const int spo2_timestamp_y = prv_get_spo2_percent_y(base_layer) - SPO2_TIMESTAMP_GAP -
+                               fonts_get_font_height(timestamp_font);
+  return PBL_MAX(0, current_timestamp_y - spo2_timestamp_y);
+}
+
 static void prv_recolor_pulsing_heart_for_dark_mode(GDrawCommandProcessor *processor,
                                                     GDrawCommand *processed_command,
                                                     size_t processed_command_max_size,
@@ -100,7 +147,8 @@ static void prv_render_icon(GContext *ctx, Layer *base_layer) {
   GDrawCommandFrame *frame = gdraw_command_sequence_get_frame_by_index(
       data->pulsing_heart, data->pulsing_heart_frame_index);
   if (frame) {
-    const GPoint offset = GPoint(-1 + HEALTH_X_OFFSET, -23 + HEALTH_Y_OFFSET);
+    const int vertical_shift = prv_get_spo2_vertical_shift(base_layer);
+    const GPoint offset = GPoint(-1 + HEALTH_X_OFFSET, -23 + HEALTH_Y_OFFSET - vertical_shift);
     if (system_theme_is_dark_mode()) {
       GDrawCommandProcessor processor = {
         .command = prv_recolor_pulsing_heart_for_dark_mode,
@@ -116,36 +164,74 @@ static void prv_render_icon(GContext *ctx, Layer *base_layer) {
 static void prv_render_bpm(GContext *ctx, Layer *base_layer) {
   HealthHrSummaryCardData *data = layer_get_data(base_layer);
 
-  const int units_offset_y =
-      fonts_get_font_height(data->bpm_font) - fonts_get_font_height(data->units_font);
+  GFont bpm_font = data->bpm_font;
+  GFont units_font = data->units_font;
+#if PBL_DISPLAY_HEIGHT < 200
+  if (prv_spo2_is_enabled()) {
+    bpm_font = fonts_get_system_font(FONT_KEY_LECO_20_BOLD_NUMBERS);
+    units_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+  }
+#endif
+
+  const int units_offset_y = fonts_get_font_height(bpm_font) - fonts_get_font_height(units_font);
 
   GTextNodeHorizontal *horiz_container = graphics_text_node_create_horizontal(MAX_TEXT_NODES);
   GTextNodeContainer *container = &horiz_container->container;
   horiz_container->horizontal_alignment = GTextAlignmentCenter;
 
   if (data->now_bpm == 0) {
-    health_util_create_text_node_with_text(EM_DASH, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
-                                           TEXT_COLOR, container);
+    const GFont empty_font = fonts_get_system_font(
+        (PBL_DISPLAY_HEIGHT < 200 && prv_spo2_is_enabled()) ? FONT_KEY_GOTHIC_18_BOLD
+                                                            : FONT_KEY_GOTHIC_28_BOLD);
+    health_util_create_text_node_with_text(EM_DASH, empty_font, TEXT_COLOR, container);
   } else {
     const size_t bpm_size = sizeof("000");
 
     GTextNodeText *number_text_node =
-        health_util_create_text_node(bpm_size, data->bpm_font, TEXT_COLOR, container);
+        health_util_create_text_node(bpm_size, bpm_font, TEXT_COLOR, container);
     snprintf((char *)number_text_node->text, bpm_size, "%" PRIu32, data->now_bpm);
 
     GTextNodeText *units_text_node = health_util_create_text_node_with_text(
-        pbl_i18n_get("BPM", base_layer), data->units_font, TEXT_COLOR, container);
+        pbl_i18n_get("BPM", base_layer), units_font, TEXT_COLOR, container);
     units_text_node->node.offset.x += 2;
     units_text_node->node.offset.y = units_offset_y;
   }
 
-  const int offset_y = PBL_IF_RECT_ELSE(101, 109) + HEALTH_Y_OFFSET;
+  const int offset_y =
+      PBL_IF_RECT_ELSE(101, 109) + HEALTH_Y_OFFSET - prv_get_spo2_vertical_shift(base_layer);
 
   graphics_text_node_draw(
       &container->node, ctx,
-      &GRect(0, offset_y, base_layer->bounds.size.w, fonts_get_font_height(data->bpm_font)),
-      nullptr, nullptr);
+      &GRect(0, offset_y, base_layer->bounds.size.w, fonts_get_font_height(bpm_font)), nullptr,
+      nullptr);
   graphics_text_node_destroy(&container->node);
+}
+
+static void prv_render_spo2(GContext *ctx, Layer *base_layer) {
+  HealthHrSummaryCardData *data = layer_get_data(base_layer);
+
+  if (!prv_spo2_is_enabled()) {
+    return;
+  }
+
+  uint8_t percent = health_data_spo2_get_current_percent(data->health_data);
+  const time_t spo2_updated = health_data_spo2_get_last_updated_timestamp(data->health_data);
+  if (spo2_updated < time_start_of_today() || spo2_updated > pbl_realtime()) {
+    percent = 0;
+  }
+  const GFont percent_font = fonts_get_system_font(SPO2_PERCENT_FONT_KEY);
+  char percent_text[8];
+  if (percent == 0) {
+    snprintf(percent_text, sizeof(percent_text), "%s%%", EM_DASH);
+  } else {
+    snprintf(percent_text, sizeof(percent_text), "%u%%", (unsigned)percent);
+  }
+
+  graphics_context_set_text_color(ctx, TEXT_COLOR);
+  graphics_draw_text(ctx, percent_text, percent_font,
+                     GRect(0, prv_get_spo2_percent_y(base_layer), base_layer->bounds.size.w,
+                           prv_get_spo2_percent_height()),
+                     GTextOverflowModeWordWrap, GTextAlignmentCenter, nullptr);
 }
 
 static void prv_render_timstamp(GContext *ctx, Layer *base_layer) {
@@ -160,14 +246,20 @@ static void prv_render_timstamp(GContext *ctx, Layer *base_layer) {
 
   clock_get_until_time_without_fulltime(buffer, buffer_size, data->last_updated, PBL_HOUR_PER_DAY);
 
-  const int y = PBL_IF_RECT_ELSE(130, 136) + HEALTH_Y_OFFSET;
-  GRect rect = GRect(0, y, base_layer->bounds.size.w, 35);
+  const bool spo2_enabled = prv_spo2_is_enabled();
+  const GFont timestamp_font =
+      spo2_enabled ? fonts_get_system_font(SPO2_TIMESTAMP_FONT_KEY) : data->timestamp_font;
+  const int timestamp_height =
+      spo2_enabled ? fonts_get_font_height(timestamp_font) : TIMESTAMP_HEIGHT;
+  const int y =
+      PBL_IF_RECT_ELSE(130, 136) + HEALTH_Y_OFFSET - prv_get_spo2_vertical_shift(base_layer);
+  GRect rect = GRect(0, y, base_layer->bounds.size.w, timestamp_height);
 #if PBL_RECT
   rect = grect_inset(rect, GEdgeInsets(0, 18));
 #endif
 
   graphics_context_set_text_color(ctx, TEXT_COLOR);
-  graphics_draw_text(ctx, buffer, data->timestamp_font, rect, GTextOverflowModeWordWrap,
+  graphics_draw_text(ctx, buffer, timestamp_font, rect, GTextOverflowModeWordWrap,
                      GTextAlignmentCenter, nullptr);
 }
 
@@ -196,14 +288,23 @@ static void prv_base_layer_update_proc(Layer *base_layer, GContext *ctx) {
 
   prv_render_progress_bar(ctx, base_layer);
 
-  if (!activity_prefs_heart_rate_is_enabled()) {
+  const bool heart_rate_enabled = activity_prefs_heart_rate_is_enabled();
+  if (!heart_rate_enabled && !prv_spo2_is_enabled()) {
     prv_render_hrm_disabled(ctx, base_layer);
     return;
+  }
+
+  if (!heart_rate_enabled) {
+    // Keep the summary card available for SpO2 when HR monitoring is disabled.
+    data->now_bpm = 0;
+    data->last_updated = 0;
   }
 
   prv_render_bpm(ctx, base_layer);
 
   prv_render_timstamp(ctx, base_layer);
+
+  prv_render_spo2(ctx, base_layer);
 }
 
 static void prv_hr_detail_card_unload_callback(Window *window) {
@@ -256,7 +357,7 @@ void health_hr_summary_card_select_click_handler(Layer *layer) {
     minute_bpm = app_malloc_check(PBL_MIN_PER_DAY);
     num_minutes = health_data_hr_get_today_bpm(minute_bpm);
   }
-  const HealthHrChartData today = {.minute_bpm = minute_bpm, .num_minutes = num_minutes};
+  const HealthChartData today = {.minute_value = minute_bpm, .num_minutes = num_minutes};
   Window *window = health_hr_detail_card_create(data->health_data, &today);
   app_free(minute_bpm);
   window_set_window_handlers(window, &(WindowHandlers){

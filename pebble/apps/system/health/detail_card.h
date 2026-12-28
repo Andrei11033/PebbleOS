@@ -56,6 +56,13 @@ typedef struct HealthDetailChart {
   void *context;
 } HealthDetailChart;
 
+//! Optional chart and summary appended after the existing detail card content
+typedef struct HealthDetailSection {
+  const char *title;
+  HealthDetailChart chart;
+  HealthDetailHeading heading;
+} HealthDetailSection;
+
 typedef void (*HealthDetailHeaderDrawCallback)(GContext *ctx, const GRect *bounds, void *context);
 
 //! A full-width section drawn above everything else on tall rectangular displays (a hero page);
@@ -78,8 +85,9 @@ typedef struct HealthDetailCardConfig {
   int32_t weekly_max;
   int16_t num_zones;
   HealthDetailZone *zones;
-  const HealthDetailChart *chart;   //!< Optional, NULL for none
-  const HealthDetailHeader *header; //!< Optional, NULL for none (tall rectangular displays only)
+  const HealthDetailChart *chart;     //!< Optional, NULL for none
+  const HealthDetailHeader *header;   //!< Optional, NULL for none (tall rectangular displays only)
+  const HealthDetailSection *section; //!< Optional chart section after the existing detail content
   void *data;
 } HealthDetailCardConfig;
 
@@ -118,6 +126,8 @@ typedef struct HealthDetailCard {
 
   HealthDetailChart chart;   //!< No chart when draw is NULL
   HealthDetailHeader header; //!< No header when draw is NULL
+  HealthDetailSection section;
+  bool has_section;
 
   int16_t y_origin;
 

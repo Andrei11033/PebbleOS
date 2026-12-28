@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Core Devices LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-#include "hr_chart.h"
+#include "health_chart.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -22,15 +22,11 @@
 #define BAR_COLOR         PBL_IF_COLOR_ELSE(GColorDarkCandyAppleRed, GColorBlack)
 #define MARKER_COLOR      BAR_COLOR
 #define MARKER_FILL_COLOR GColorWhite
-#define TEXT_COLOR        gcolor_legible_over(HEALTH_HR_CHART_BG_COLOR)
+#define TEXT_COLOR        gcolor_legible_over(HEALTH_CHART_BG_COLOR)
 #define GRID_COLOR        PBL_IF_COLOR_ELSE(GColorRoseVale, GColorBlack)
 
-//! Smallest BPM span of the y axis, so flat days don't exaggerate small changes
-#define MIN_BPM_SPAN 30
-//! The y axis ends on multiples of this, so its labels read as a scale
-#define BPM_AXIS_STEP 10
 #define MAX_BAR_WIDTH 4
-#define GRID_HOURS    (PBL_HOUR_PER_DAY / HEALTH_HR_CHART_NUM_HOUR_LABELS)
+#define GRID_HOURS    (PBL_HOUR_PER_DAY / HEALTH_CHART_NUM_HOUR_LABELS)
 #define LABEL_PADDING 3
 //! Empty rows between the axis lines and the bars
 #define AXIS_GAP 1
@@ -43,48 +39,49 @@
 #define GRID_BUCKETS   (GRID_HOURS * PBL_MIN_PER_HOUR / BUCKET_MINUTES)
 #define NUM_GRID_CELLS (NUM_BUCKETS / GRID_BUCKETS)
 
-size_t health_hr_chart_cluster(uint8_t *bpm, size_t num_bpm, HealthHrChartCluster *clusters,
-                               size_t max_clusters) {
-  if (num_bpm == 0 || max_clusters == 0) {
+size_t health_chart_cluster(uint8_t *values, size_t num_values, HealthChartCluster *clusters,
+                            size_t max_clusters) {
+  if (num_values == 0 || max_clusters == 0) {
     return 0;
   }
 
   // Insertion sort, buckets hold at most an hour of readings
-  for (size_t i = 1; i < num_bpm; i++) {
-    const uint8_t value = bpm[i];
+  for (size_t i = 1; i < num_values; i++) {
+    const uint8_t value = values[i];
     size_t j = i;
-    for (; j > 0 && bpm[j - 1] > value; j--) {
-      bpm[j] = bpm[j - 1];
+    for (; j > 0 && values[j - 1] > value; j--) {
+      values[j] = values[j - 1];
     }
-    bpm[j] = value;
+    values[j] = value;
   }
 
   size_t num_clusters = 0;
-  clusters[0] = (HealthHrChartCluster){.min_bpm = bpm[0], .max_bpm = bpm[0]};
-  for (size_t i = 1; i < num_bpm; i++) {
-    if (bpm[i] - bpm[i - 1] > HEALTH_HR_CHART_CLUSTER_GAP_BPM) {
+  clusters[0] = (HealthChartCluster){.min_value = values[0], .max_value = values[0]};
+  for (size_t i = 1; i < num_values; i++) {
+    if (values[i] - values[i - 1] > HEALTH_CHART_CLUSTER_GAP) {
       if (++num_clusters == max_clusters) {
         return num_clusters;
       }
-      clusters[num_clusters].min_bpm = bpm[i];
+      clusters[num_clusters].min_value = values[i];
     }
-    clusters[num_clusters].max_bpm = bpm[i];
+    clusters[num_clusters].max_value = values[i];
   }
   return num_clusters + 1;
 }
 
 //! @return Minute of the latest reading, -1 if there are none
-static int prv_get_range(const HealthHrChartData *data, uint8_t *min_bpm, uint8_t *max_bpm,
-                         uint16_t *num_readings) {
-  *min_bpm = UINT8_MAX;
-  *max_bpm = 0;
+static int prv_get_range(const HealthChartData *data, uint8_t *min_value, uint8_t *max_value,
+                         uint16_t *num_readings, uint8_t max_axis_value) {
+  *min_value = UINT8_MAX;
+  *max_value = 0;
   *num_readings = 0;
   int latest_minute = -1;
   for (int i = 0; i < PBL_MIN(data->num_minutes, PBL_MIN_PER_DAY); i++) {
-    const uint8_t bpm = data->minute_bpm[i];
-    if (bpm) {
-      *min_bpm = PBL_MIN(*min_bpm, bpm);
-      *max_bpm = PBL_MAX(*max_bpm, bpm);
+    const uint8_t value = data->minute_value[i];
+    // A metric ceiling filters impossible values such as SpO2 above 100 percent.
+    if (value && (!max_axis_value || value <= max_axis_value)) {
+      *min_value = PBL_MIN(*min_value, value);
+      *max_value = PBL_MAX(*max_value, value);
       (*num_readings)++;
       latest_minute = i;
     }
@@ -93,18 +90,18 @@ static int prv_get_range(const HealthHrChartData *data, uint8_t *min_bpm, uint8_
 }
 
 //! Clusters one bucket's readings into clusters, which has room for BUCKET_MINUTES
-static size_t prv_cluster_bucket(const HealthHrChartData *data, int bucket,
-                                 HealthHrChartCluster *clusters) {
+static size_t prv_cluster_bucket(const HealthChartData *data, int bucket,
+                                 HealthChartCluster *clusters, uint8_t max_axis_value) {
   uint8_t readings[BUCKET_MINUTES];
   size_t num_readings = 0;
   const int start = bucket * BUCKET_MINUTES;
   const int end = PBL_MIN(start + BUCKET_MINUTES, PBL_MIN(data->num_minutes, PBL_MIN_PER_DAY));
   for (int i = start; i < end; i++) {
-    if (data->minute_bpm[i]) {
-      readings[num_readings++] = data->minute_bpm[i];
+    if (data->minute_value[i] && (!max_axis_value || data->minute_value[i] <= max_axis_value)) {
+      readings[num_readings++] = data->minute_value[i];
     }
   }
-  return health_hr_chart_cluster(readings, num_readings, clusters, BUCKET_MINUTES);
+  return health_chart_cluster(readings, num_readings, clusters, BUCKET_MINUTES);
 }
 
 static void prv_format_hour(char *buffer, size_t size, int hour, bool show_am_pm) {
@@ -119,31 +116,37 @@ static void prv_format_hour(char *buffer, size_t size, int hour, bool show_am_pm
   memmove(buffer, start, strlen(start) + 1);
 }
 
-static void prv_format_hour_labels(HealthHrChart *chart, bool show_am_pm) {
-  for (int i = 0; i < HEALTH_HR_CHART_NUM_HOUR_LABELS; i++) {
+static void prv_format_hour_labels(HealthChart *chart, bool show_am_pm) {
+  for (int i = 0; i < HEALTH_CHART_NUM_HOUR_LABELS; i++) {
     prv_format_hour(chart->hour_labels[i], sizeof(chart->hour_labels[i]), i * GRID_HOURS,
                     show_am_pm);
   }
 }
 
-void health_hr_chart_init(HealthHrChart *chart, const HealthHrChartData *data) {
-  *chart = (HealthHrChart){};
+void health_chart_init(HealthChart *chart, const HealthChartData *data, uint8_t min_axis_span,
+                       uint8_t axis_step, uint8_t max_axis_value) {
+  *chart = (HealthChart){
+    .min_axis_span = min_axis_span,
+    .axis_step = axis_step,
+    .max_axis_value = max_axis_value,
+  };
   // Dropped on the first draw if they don't fit
   prv_format_hour_labels(chart, true);
 
   uint16_t num_readings;
-  chart->latest_minute = prv_get_range(data, &chart->min_bpm, &chart->max_bpm, &num_readings);
+  chart->latest_minute =
+      prv_get_range(data, &chart->min_value, &chart->max_value, &num_readings, max_axis_value);
   if (chart->latest_minute < 0) {
     return;
   }
-  chart->latest_bpm = data->minute_bpm[chart->latest_minute];
+  chart->latest_value = data->minute_value[chart->latest_minute];
 
   // Every cluster holds at least one reading, so there are no more clusters than readings
-  HealthHrChartCluster *clusters = app_malloc_check(num_readings * sizeof(*clusters));
+  HealthChartCluster *clusters = app_malloc_check(num_readings * sizeof(*clusters));
   uint16_t num_clusters = 0;
   for (int bucket = 0; bucket < NUM_BUCKETS; bucket++) {
     chart->hour_start[bucket] = num_clusters;
-    num_clusters += prv_cluster_bucket(data, bucket, &clusters[num_clusters]);
+    num_clusters += prv_cluster_bucket(data, bucket, &clusters[num_clusters], max_axis_value);
   }
   chart->hour_start[NUM_BUCKETS] = num_clusters;
 
@@ -152,7 +155,7 @@ void health_hr_chart_init(HealthHrChart *chart, const HealthHrChartData *data) {
   app_free(clusters);
 }
 
-void health_hr_chart_deinit(HealthHrChart *chart) {
+void health_chart_deinit(HealthChart *chart) {
   app_free(chart->clusters);
   chart->clusters = nullptr;
 }
@@ -162,8 +165,8 @@ typedef struct {
   int16_t pitch;
   int16_t bar_width;
   int16_t grid_spacing;
-  int16_t lo_bpm;
-  int16_t hi_bpm;
+  int16_t low_value;
+  int16_t high_value;
 } ChartLayout;
 
 //! Solid on color displays, dotted on black and white so lines stay lighter than the bars
@@ -193,29 +196,30 @@ static int16_t prv_bucket_x(const ChartLayout *layout, int bucket) {
          ((bucket % GRID_BUCKETS) * layout->pitch);
 }
 
-static int16_t prv_bpm_to_y(const ChartLayout *layout, uint8_t bpm) {
+static int16_t prv_value_to_y(const ChartLayout *layout, uint8_t value) {
   // Keep room at both ends for half a bar and the axis line beyond it
   const int16_t inset = (layout->bar_width / 2) + 1 + AXIS_GAP;
   const int16_t span_px = layout->plot.size.h - 1 - (2 * inset);
   const int16_t bottom = layout->plot.origin.y + layout->plot.size.h - 1 - inset;
-  return bottom - ((bpm - layout->lo_bpm) * span_px) / (layout->hi_bpm - layout->lo_bpm);
+  return bottom -
+         ((value - layout->low_value) * span_px) / (layout->high_value - layout->low_value);
 }
 
-//! Top row of a bar whose highest reading is bpm
-static int16_t prv_bar_top(const ChartLayout *layout, uint8_t bpm) {
-  return prv_bpm_to_y(layout, bpm) - (layout->bar_width / 2);
+//! Top row of a bar whose highest reading is value
+static int16_t prv_bar_top(const ChartLayout *layout, uint8_t value) {
+  return prv_value_to_y(layout, value) - (layout->bar_width / 2);
 }
 
-//! Row just below a bar whose lowest reading is bpm
-static int16_t prv_bar_bottom(const ChartLayout *layout, uint8_t bpm) {
-  return prv_bar_top(layout, bpm) + layout->bar_width;
+//! Row just below a bar whose lowest reading is value
+static int16_t prv_bar_bottom(const ChartLayout *layout, uint8_t value) {
+  return prv_bar_top(layout, value) + layout->bar_width;
 }
 
 static void prv_draw_cluster(GContext *ctx, const ChartLayout *layout, int16_t x,
-                             const HealthHrChartCluster *cluster) {
-  const int16_t top = prv_bar_top(layout, cluster->max_bpm);
+                             const HealthChartCluster *cluster) {
+  const int16_t top = prv_bar_top(layout, cluster->max_value);
   const GRect rect =
-      GRect(x, top, layout->bar_width, prv_bar_bottom(layout, cluster->min_bpm) - top);
+      GRect(x, top, layout->bar_width, prv_bar_bottom(layout, cluster->min_value) - top);
   graphics_fill_round_rect(ctx, &rect, layout->bar_width / 2, GCornersAll);
 }
 
@@ -226,9 +230,9 @@ static int16_t prv_text_width(GContext *ctx, const char *text, GFont font) {
 }
 
 //! Whether every hour label fits in max_width
-static bool prv_hour_labels_fit(GContext *ctx, const HealthHrChart *chart, GFont font,
+static bool prv_hour_labels_fit(GContext *ctx, const HealthChart *chart, GFont font,
                                 int16_t max_width) {
-  for (int i = 0; i < HEALTH_HR_CHART_NUM_HOUR_LABELS; i++) {
+  for (int i = 0; i < HEALTH_CHART_NUM_HOUR_LABELS; i++) {
     if (prv_text_width(ctx, chart->hour_labels[i], font) > max_width) {
       return false;
     }
@@ -237,7 +241,7 @@ static bool prv_hour_labels_fit(GContext *ctx, const HealthHrChart *chart, GFont
 }
 
 static void prv_draw_grid(GContext *ctx, const ChartLayout *layout, GFont font,
-                          HealthHrChart *chart) {
+                          HealthChart *chart) {
   const GRect *plot = &layout->plot;
   const int16_t label_y = plot->origin.y + plot->size.h;
   const int16_t label_h = fonts_get_font_height(font) + LABEL_PADDING;
@@ -285,10 +289,10 @@ static void prv_draw_range_label(GContext *ctx, const GRect *column, int16_t y, 
   graphics_draw_text(ctx, text, font, rect, GTextOverflowModeFill, GTextAlignmentRight, nullptr);
 }
 
-static void prv_draw_latest(GContext *ctx, const ChartLayout *layout, int16_t x, uint8_t bpm) {
+static void prv_draw_latest(GContext *ctx, const ChartLayout *layout, int16_t x, uint8_t value) {
   // Same box as a single reading's bar, so the marker is centred on it even at even widths
-  const GRect bar = GRect(x, prv_bar_top(layout, bpm), layout->bar_width, layout->bar_width);
-  graphics_context_set_fill_color(ctx, HEALTH_HR_CHART_BG_COLOR);
+  const GRect bar = GRect(x, prv_bar_top(layout, value), layout->bar_width, layout->bar_width);
+  graphics_context_set_fill_color(ctx, HEALTH_CHART_BG_COLOR);
   graphics_fill_oval(ctx, grect_inset(bar, GEdgeInsets(-3)), GOvalScaleModeFitCircle);
   graphics_context_set_fill_color(ctx, MARKER_COLOR);
   graphics_fill_oval(ctx, grect_inset(bar, GEdgeInsets(-2)), GOvalScaleModeFitCircle);
@@ -296,26 +300,27 @@ static void prv_draw_latest(GContext *ctx, const ChartLayout *layout, int16_t x,
   graphics_fill_oval(ctx, bar, GOvalScaleModeFitCircle);
 }
 
-//! Rounds the range out to whole axis steps of at least MIN_BPM_SPAN, growing whichever end
-//! leaves the readings nearer the edge
-static void prv_get_axis(uint8_t min_bpm, uint8_t max_bpm, int16_t *lo_bpm, int16_t *hi_bpm) {
-  int16_t lo = (min_bpm / BPM_AXIS_STEP) * BPM_AXIS_STEP;
-  int16_t hi = PBL_DIV_ROUND_UP(max_bpm, BPM_AXIS_STEP) * BPM_AXIS_STEP;
-  while (hi - lo < MIN_BPM_SPAN) {
-    if (lo > 0 && (min_bpm - lo) <= (hi - max_bpm)) {
-      lo -= BPM_AXIS_STEP;
+//! Rounds the range out to whole axis steps, growing whichever end leaves readings nearer the edge
+static void prv_get_axis(const HealthChart *chart, int16_t *low_value, int16_t *high_value) {
+  const int16_t axis_step = chart->axis_step;
+  int16_t low = (chart->min_value / axis_step) * axis_step;
+  int16_t high = PBL_DIV_ROUND_UP(chart->max_value, axis_step) * axis_step;
+  while (high - low < chart->min_axis_span) {
+    const bool can_grow_low = low >= axis_step;
+    const bool can_grow_high = !chart->max_axis_value || high + axis_step <= chart->max_axis_value;
+    if (can_grow_low && (!can_grow_high || (chart->min_value - low) <= (high - chart->max_value))) {
+      low -= axis_step;
+    } else if (can_grow_high) {
+      high += axis_step;
     } else {
-      hi += BPM_AXIS_STEP;
+      low -= axis_step;
     }
   }
-  *lo_bpm = lo;
-  *hi_bpm = hi;
+  *low_value = low;
+  *high_value = high;
 }
 
-void health_hr_chart_draw(GContext *ctx, const GRect *bounds, HealthHrChart *chart) {
-  const uint8_t min_bpm = chart->min_bpm;
-  const uint8_t max_bpm = chart->max_bpm;
-
+void health_chart_draw(GContext *ctx, const GRect *bounds, HealthChart *chart) {
   GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   const int16_t font_h = fonts_get_font_height(font);
   const int16_t label_column_w = prv_text_width(ctx, "000", font) + LABEL_PADDING;
@@ -337,6 +342,7 @@ void health_hr_chart_draw(GContext *ctx, const GRect *bounds, HealthHrChart *cha
   };
   prv_draw_grid(ctx, &layout, font, chart);
   if (chart->latest_minute < 0) {
+    // Match the HR empty state: keep the time grid and omit the value axis and bars.
     return;
   }
 
@@ -344,15 +350,15 @@ void health_hr_chart_draw(GContext *ctx, const GRect *bounds, HealthHrChart *cha
   // the full bounds
   const GRect label_column =
       GRect(plot.origin.x + plot.size.w, plot.origin.y, bounds->size.w - plot.size.w, plot.size.h);
-  prv_get_axis(min_bpm, max_bpm, &layout.lo_bpm, &layout.hi_bpm);
+  prv_get_axis(chart, &layout.low_value, &layout.high_value);
 
   // The axis lines frame the plot, and stop short of the wider label
   const int16_t max_y = plot.origin.y;
   const int16_t min_y = plot.origin.y + plot.size.h - 1;
   char max_text[8];
   char min_text[8];
-  snprintf(max_text, sizeof(max_text), "%d", layout.hi_bpm);
-  snprintf(min_text, sizeof(min_text), "%d", layout.lo_bpm);
+  snprintf(max_text, sizeof(max_text), "%d", layout.high_value);
+  snprintf(min_text, sizeof(min_text), "%d", layout.low_value);
   const int16_t text_w =
       PBL_MAX(prv_text_width(ctx, max_text, font), prv_text_width(ctx, min_text, font));
   const int16_t line_end_x =
@@ -371,5 +377,5 @@ void health_hr_chart_draw(GContext *ctx, const GRect *bounds, HealthHrChart *cha
   prv_draw_range_label(ctx, &label_column, max_y, max_text, font);
   prv_draw_range_label(ctx, &label_column, min_y, min_text, font);
   prv_draw_latest(ctx, &layout, prv_bucket_x(&layout, chart->latest_minute / BUCKET_MINUTES),
-                  chart->latest_bpm);
+                  chart->latest_value);
 }

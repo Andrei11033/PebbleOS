@@ -203,6 +203,13 @@ static int prv_num_chart_headings(const HealthDetailCard *detail_card) {
 }
 
 #if PBL_ROUND
+static bool prv_has_heading_row(const HealthDetailCard *detail_card) {
+  return detail_card->num_headings > prv_num_chart_headings(detail_card) ||
+         detail_card->num_subtitles > 0;
+}
+#endif
+
+#if PBL_ROUND
 //! Rows ahead of the headings row, which hold the chart
 static int prv_num_chart_rows(const HealthDetailCard *detail_card) {
   return detail_card->chart.draw ? 1 : 0;
@@ -245,6 +252,33 @@ static void prv_draw_chart(HealthDetailCard *detail_card, GContext *ctx, const L
   detail_card->y_origin = grect_get_max_y(&chart_rect) + CHART_HEADING_GAP - rect_padding;
   prv_draw_headings(detail_card, ctx, layer, 0, num_headings);
 }
+
+static void prv_draw_section(HealthDetailCard *detail_card, GContext *ctx, const Layer *layer) {
+  // Reuse the HR chart box and heading styles for the optional SpO2 history section.
+  const HealthDetailSection *section = &detail_card->section;
+  const int16_t rect_padding = 5 + HEALTH_PADDING_OFFSET;
+  const int16_t inset = rect_padding + CHART_BOX_BORDER + CHART_BOX_PADDING;
+  const int16_t title_height = fonts_get_font_height(detail_card->heading_label_font) + 2;
+  const int16_t chart_height = section->chart.height;
+  const int16_t heading_height = RECT_HEADING_HEIGHT;
+  GRect box = grect_inset(layer->bounds, GEdgeInsets(rect_padding));
+  box.origin.y += detail_card->y_origin;
+  box.size.h = title_height + CHART_BOX_TOP + chart_height + CHART_HEADING_GAP + heading_height;
+
+  const GRect chart_rect = GRect(inset, box.origin.y + title_height + CHART_BOX_TOP,
+                                 layer->bounds.size.w - (2 * inset), chart_height);
+  const GRect title_rect = GRect(box.origin.x + 4, box.origin.y + 1, box.size.w - 8, title_height);
+  const GRect heading_rect = GRect(box.origin.x, grect_get_max_y(&chart_rect) + CHART_HEADING_GAP,
+                                   box.size.w, heading_height);
+
+  prv_draw_chart_box(detail_card, ctx, &box);
+  graphics_context_set_text_color(ctx, gcolor_legible_over(section->chart.bg_color));
+  graphics_draw_text(ctx, section->title, detail_card->heading_label_font, title_rect,
+                     GTextOverflowModeWordWrap, GTextAlignmentCenter, nullptr);
+  section->chart.draw(ctx, &chart_rect, section->chart.context);
+  prv_draw_heading(detail_card, ctx, &section->heading, &heading_rect);
+  detail_card->y_origin = grect_get_max_y(&heading_rect) + rect_padding;
+}
 #else
 static void prv_draw_chart(HealthDetailCard *detail_card, GContext *ctx, const Layer *layer) {
   // The chart has a page of its own here, so fill all of it
@@ -264,6 +298,33 @@ static void prv_draw_chart(HealthDetailCard *detail_card, GContext *ctx, const L
     prv_draw_heading(detail_card, ctx, &detail_card->headings[0], &header_rect);
   }
   detail_card->chart.draw(ctx, &chart_rect, detail_card->chart.context);
+}
+
+static void prv_draw_section_chart(HealthDetailCard *detail_card, GContext *ctx,
+                                   const Layer *layer) {
+  const HealthDetailSection *section = &detail_card->section;
+  graphics_context_set_fill_color(ctx, section->chart.bg_color);
+  graphics_fill_rect(ctx, &layer->bounds);
+
+  const int16_t inset = 18;
+  const int16_t chart_height = section->chart.height;
+  const int16_t title_height = fonts_get_font_height(detail_card->heading_label_font) + 2;
+  const GRect chart_rect = GRect(inset, (layer->bounds.size.h - chart_height) / 2,
+                                 layer->bounds.size.w - (2 * inset), chart_height);
+  const GRect title_rect = GRect(inset, chart_rect.origin.y - title_height - 3,
+                                 layer->bounds.size.w - (2 * inset), title_height);
+  graphics_context_set_text_color(ctx, gcolor_legible_over(section->chart.bg_color));
+  graphics_draw_text(ctx, section->title, detail_card->heading_label_font, title_rect,
+                     GTextOverflowModeWordWrap, GTextAlignmentCenter, nullptr);
+  section->chart.draw(ctx, &chart_rect, section->chart.context);
+}
+
+static void prv_draw_section_heading(HealthDetailCard *detail_card, GContext *ctx,
+                                     const Layer *layer) {
+  const int16_t heading_height = HEADING_HEIGHT;
+  const GRect heading_rect =
+      GRect(0, (layer->bounds.size.h - heading_height) / 2, layer->bounds.size.w, heading_height);
+  prv_draw_heading(detail_card, ctx, &detail_card->section.heading, &heading_rect);
 }
 #endif
 
@@ -393,7 +454,9 @@ static void prv_draw_zones(HealthDetailCard *detail_card, GContext *ctx) {
 static uint16_t prv_get_num_rows_callback(MenuLayer *menu_layer, uint16_t section_index,
                                           void *context) {
   HealthDetailCard *detail_card = (HealthDetailCard *)context;
-  return prv_num_chart_rows(detail_card) + detail_card->num_zones + 1;
+  // Round displays put the optional section on a chart page and a separate range row.
+  return prv_num_chart_rows(detail_card) + detail_card->num_zones +
+         (prv_has_heading_row(detail_card) ? 1 : 0) + (detail_card->has_section ? 2 : 0);
 }
 
 static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_index,
@@ -401,14 +464,17 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
   HealthDetailCard *detail_card = (HealthDetailCard *)context;
   const int num_chart_rows = prv_num_chart_rows(detail_card);
 
-  if (cell_index->row <= num_chart_rows) {
+  if (cell_index->row < num_chart_rows) {
     graphics_context_set_fill_color(ctx, detail_card->bg_color);
     graphics_fill_rect(ctx, &cell_layer->bounds);
+    prv_draw_chart(detail_card, ctx, cell_layer);
+    return;
+  }
 
-    if (cell_index->row < num_chart_rows) {
-      prv_draw_chart(detail_card, ctx, cell_layer);
-      return;
-    }
+  const bool has_heading_row = prv_has_heading_row(detail_card);
+  if (has_heading_row && cell_index->row == num_chart_rows) {
+    graphics_context_set_fill_color(ctx, detail_card->bg_color);
+    graphics_fill_rect(ctx, &cell_layer->bounds);
     const int num_chart_headings = prv_num_chart_headings(detail_card);
     prv_draw_headings(detail_card, ctx, cell_layer, num_chart_headings,
                       detail_card->num_headings - num_chart_headings);
@@ -416,7 +482,25 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
     return;
   }
 
-  HealthDetailZone *zone = &detail_card->zones[cell_index->row - num_chart_rows - 1];
+  const int zone_index = cell_index->row - num_chart_rows - (has_heading_row ? 1 : 0);
+  if (zone_index >= detail_card->num_zones) {
+    const int section_row = detail_card->num_zones;
+    if (!detail_card->has_section) {
+      return;
+    }
+    if (zone_index == section_row) {
+      graphics_context_set_fill_color(ctx, detail_card->bg_color);
+      graphics_fill_rect(ctx, &cell_layer->bounds);
+      prv_draw_section_chart(detail_card, ctx, cell_layer);
+    } else {
+      graphics_context_set_fill_color(ctx, detail_card->bg_color);
+      graphics_fill_rect(ctx, &cell_layer->bounds);
+      prv_draw_section_heading(detail_card, ctx, cell_layer);
+    }
+    return;
+  }
+
+  HealthDetailZone *zone = &detail_card->zones[zone_index];
 
   const int16_t rect_padding = 5;
 
@@ -479,7 +563,10 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
 static int16_t prv_get_cell_height_callback(MenuLayer *menu_layer, MenuIndex *cell_index,
                                             void *context) {
   HealthDetailCard *detail_card = (HealthDetailCard *)context;
-  if (cell_index->row <= prv_num_chart_rows(detail_card)) {
+  const int section_chart_row = prv_num_chart_rows(detail_card) + detail_card->num_zones +
+                                (prv_has_heading_row(detail_card) ? 1 : 0);
+  if (cell_index->row < prv_num_chart_rows(detail_card) ||
+      (detail_card->has_section && cell_index->row == section_chart_row)) {
     return menu_layer_is_index_selected(menu_layer, cell_index) ? PBL_DISPLAY_HEIGHT : 0;
   }
 
@@ -509,6 +596,7 @@ static void prv_selection_changed_callback(struct MenuLayer *menu_layer, MenuInd
   HealthDetailCard *detail_card = (HealthDetailCard *)context;
   prv_refresh_content_indicators(detail_card);
 }
+
 #else // PBL_RECT
 static void prv_health_detail_scroll_layer_update_proc(Layer *layer, GContext *ctx) {
   ScrollLayer *scroll_layer = (ScrollLayer *)layer->parent;
@@ -532,6 +620,9 @@ static void prv_health_detail_scroll_layer_update_proc(Layer *layer, GContext *c
                     detail_card->num_headings - num_chart_headings);
   prv_draw_subtitles(detail_card, ctx, window_layer);
   prv_draw_zones(detail_card, ctx);
+  if (detail_card->has_section) {
+    prv_draw_section(detail_card, ctx, window_layer);
+  }
 
   scroll_layer_set_content_size(&detail_card->scroll_layer,
                                 GSize(layer->bounds.size.w, detail_card->y_origin));
@@ -686,6 +777,12 @@ void health_detail_card_configure(HealthDetailCard *detail_card,
   }
   if (config->header) {
     detail_card->header = *config->header;
+  }
+  detail_card->has_section = config->section != nullptr;
+  if (detail_card->has_section) {
+    detail_card->section = *config->section;
+  } else {
+    detail_card->section = (HealthDetailSection){};
   }
   if (config->data) {
     detail_card->data = config->data;
