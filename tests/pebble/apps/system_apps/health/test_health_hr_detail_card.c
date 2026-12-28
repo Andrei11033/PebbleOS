@@ -27,7 +27,7 @@ bool clock_is_24h_style(void) {
 }
 
 static uint8_t s_today_bpm[PBL_MIN_PER_DAY];
-static HealthHrChartData s_today;
+static HealthChartData s_today;
 
 void test_health_hr_detail_card__initialize(void) {
   // Setup graphics context
@@ -50,7 +50,7 @@ void test_health_hr_detail_card__initialize(void) {
 
   s_clock_24h = false;
   memset(s_today_bpm, 0, sizeof(s_today_bpm));
-  s_today = (HealthHrChartData){};
+  s_today = (HealthChartData){};
 }
 
 void test_health_hr_detail_card__cleanup(void) {
@@ -85,8 +85,8 @@ static void prv_fill_today_bpm(void) {
   for (int m = 9 * 60; m < 9 * 60 + 40; m++) {
     s_today_bpm[m] = 100 + ((m - 9 * 60) * 3) / 2;
   }
-  s_today = (HealthHrChartData){
-    .minute_bpm = s_today_bpm,
+  s_today = (HealthChartData){
+    .minute_value = s_today_bpm,
     .num_minutes = 14 * 60 + 30,
   };
 }
@@ -160,8 +160,8 @@ void test_health_hr_detail_card__render_chart_just_after_midnight(void) {
   s_today_bpm[3] = 72;
   s_today_bpm[13] = 74;
   s_today_bpm[23] = 73;
-  s_today = (HealthHrChartData){
-    .minute_bpm = s_today_bpm,
+  s_today = (HealthChartData){
+    .minute_value = s_today_bpm,
     .num_minutes = 25,
   };
   prv_create_card_and_render(&(HealthData){});

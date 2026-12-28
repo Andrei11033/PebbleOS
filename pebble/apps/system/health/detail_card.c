@@ -218,7 +218,7 @@ static int prv_num_chart_rows(const HealthDetailCard *detail_card) {
 
 #if PBL_RECT
 //! Boxes the chart in with its heading, so what follows doesn't read as the chart's caption
-static void prv_draw_chart_box(HealthDetailCard *detail_card, GContext *ctx, const GRect *box) {
+static void prv_draw_chart_box(GContext *ctx, const GRect *box, GColor bg_color) {
 #if PBL_BW
   const GRect inner_rect = grect_inset(*box, GEdgeInsets(1));
   graphics_context_set_stroke_color(ctx, GColorBlack);
@@ -226,7 +226,7 @@ static void prv_draw_chart_box(HealthDetailCard *detail_card, GContext *ctx, con
   graphics_draw_round_rect(ctx, &inner_rect, CORNER_RADIUS - 1);
 #else
   // The heading draws its own fill over the bottom of the box
-  graphics_context_set_fill_color(ctx, detail_card->chart.bg_color);
+  graphics_context_set_fill_color(ctx, bg_color);
   graphics_fill_round_rect(ctx, box, CORNER_RADIUS, GCornersAll);
 #endif
 }
@@ -244,7 +244,7 @@ static void prv_draw_chart(HealthDetailCard *detail_card, GContext *ctx, const L
       GRect(inset, box.origin.y + CHART_BOX_TOP, layer->bounds.size.w - (2 * inset), chart_h);
   if (num_headings > 0) {
     box.size.h = CHART_BOX_TOP + chart_h + CHART_HEADING_GAP + HEADING_HEIGHT;
-    prv_draw_chart_box(detail_card, ctx, &box);
+    prv_draw_chart_box(ctx, &box, detail_card->chart.bg_color);
   }
   detail_card->chart.draw(ctx, &chart_rect, detail_card->chart.context);
 
@@ -271,7 +271,7 @@ static void prv_draw_section(HealthDetailCard *detail_card, GContext *ctx, const
   const GRect heading_rect = GRect(box.origin.x, grect_get_max_y(&chart_rect) + CHART_HEADING_GAP,
                                    box.size.w, heading_height);
 
-  prv_draw_chart_box(detail_card, ctx, &box);
+  prv_draw_chart_box(ctx, &box, section->chart.bg_color);
   graphics_context_set_text_color(ctx, gcolor_legible_over(section->chart.bg_color));
   graphics_draw_text(ctx, section->title, detail_card->heading_label_font, title_rect,
                      GTextOverflowModeWordWrap, GTextAlignmentCenter, nullptr);

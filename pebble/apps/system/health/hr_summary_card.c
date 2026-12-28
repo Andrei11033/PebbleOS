@@ -223,7 +223,8 @@ static void prv_render_spo2(GContext *ctx, Layer *base_layer) {
   const GFont percent_font = fonts_get_system_font(SPO2_PERCENT_FONT_KEY);
   char percent_text[8];
   if (percent == 0) {
-    snprintf(percent_text, sizeof(percent_text), "%s%%", EM_DASH);
+    // Match the BPM empty state: show the dash without units when no value is available.
+    snprintf(percent_text, sizeof(percent_text), "%s", EM_DASH);
   } else {
     snprintf(percent_text, sizeof(percent_text), "%u%%", (unsigned)percent);
   }

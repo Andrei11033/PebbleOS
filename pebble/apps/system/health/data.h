@@ -80,7 +80,7 @@ time_t health_data_spo2_get_last_updated_timestamp(HealthData *health_data);
 //! @return Number of local minutes covered
 uint16_t health_data_spo2_get_today(HealthData *health_data, uint8_t *minute_spo2);
 
-//! Refresh the latest SpO2 reading from today's persisted history
+//! Refresh the latest SpO2 reading from recent persisted history
 //! @param health_data A pointer to the health data to update
 void health_data_update_spo2_history(HealthData *health_data);
 
