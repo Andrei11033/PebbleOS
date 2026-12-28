@@ -174,6 +174,7 @@ void health_data_update_current_bpm(HealthData *health_data) {
 }
 
 static void prv_update_spo2(HealthData *health_data, uint8_t percent, time_t updated_at) {
+  // Ignore invalid or out-of-order samples so the cached reading never moves backward.
   if (percent && percent <= 100 && updated_at >= health_data->spo2_last_updated) {
     health_data->current_spo2_percent = percent;
     health_data->spo2_last_updated = updated_at;
@@ -190,6 +191,7 @@ time_t health_data_spo2_get_last_updated_timestamp(HealthData *health_data) {
 
 static void prv_overlay_current_spo2(HealthData *health_data, uint8_t *minute_spo2,
                                      uint16_t num_minutes, time_t midnight, time_t now) {
+  // Overlay the latest cached reading so it appears before history reflects it.
   if (!health_data->current_spo2_percent || health_data->current_spo2_percent > 100 ||
       health_data->spo2_last_updated < midnight || health_data->spo2_last_updated > now) {
     return;
@@ -208,6 +210,7 @@ uint16_t health_data_spo2_get_today(HealthData *health_data, uint8_t *minute_spo
   const time_t now = pbl_realtime();
   const uint16_t num_minutes = time_util_get_minute_of_day(now) + 1;
   const uint32_t num_utc_minutes = ((now - midnight) / PBL_SEC_PER_MIN) + 1;
+  // A daylight-saving transition makes UTC and local minute indexes differ, so remap those days.
   if (num_utc_minutes == num_minutes) {
     if (!activity_get_minute_spo2(minute_spo2, num_minutes, midnight)) {
       prv_overlay_current_spo2(health_data, minute_spo2, num_minutes, midnight, now);
@@ -250,6 +253,7 @@ uint16_t health_data_spo2_get_today(HealthData *health_data, uint8_t *minute_spo
 void health_data_update_spo2_history(HealthData *health_data) {
 #ifdef CONFIG_HRM
   if (activity_prefs_spo2_is_enabled()) {
+    // Refresh the cached value from persisted history without opening a live sensor session.
     uint8_t *minute_spo2 = app_malloc_check(ACTIVITY_MINUTE_HEART_RATE_MAX_MINUTES);
     health_data_spo2_get_today(health_data, minute_spo2);
     app_free(minute_spo2);

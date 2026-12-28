@@ -308,6 +308,7 @@ static bool prv_read_minute_file_record(struct pbl_settings_file *file,
     return false;
   }
 
+  // Version 6 records have no SpO2 field; preserve their data and leave it unset.
   chunk->hdr = old_chunk.hdr;
   chunk->hdr.version = ALG_MINUTE_FILE_RECORD_VERSION;
   chunk->hdr.sample_size = sizeof(AlgMinuteFileSample);
@@ -1089,6 +1090,7 @@ static uint32_t PBL_NOINLINE prv_fill_minute_record(time_t utc_sec, AlgMinuteDLS
   m_rec->heart_rate_zone = activity_metrics_prv_get_hr_zone();
 
   // Fill in any SpO2 reading taken this minute (0 = none)
+  // History reads peek at the in-progress minute so the next write can still consume the sample.
   if (consume_spo2) {
     activity_metrics_prv_get_spo2_sample(&m_rec->spo2_percent, &m_rec->spo2_quality);
   } else {
