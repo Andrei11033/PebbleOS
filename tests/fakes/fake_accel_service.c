@@ -13,20 +13,17 @@
 
 static AccelDataHandler s_handler;
 static AccelRawDataHandler s_raw_handler;
-static uint32_t s_samples_per_update;
 
 #define ACCEL_SESSION_REF ((AccelServiceState *)1)
 
 void accel_data_service_subscribe(uint32_t samples_per_update, AccelDataHandler handler) {
   PBL_ASSERTN(!s_raw_handler);
   s_handler = handler;
-  s_samples_per_update = samples_per_update;
 }
 
 void accel_raw_data_service_subscribe(uint32_t samples_per_update, AccelRawDataHandler handler) {
   PBL_ASSERTN(!s_handler);
   s_raw_handler = handler;
-  s_samples_per_update = samples_per_update;
 }
 
 void accel_data_service_unsubscribe(void) {
@@ -66,13 +63,11 @@ void accel_session_delete(AccelServiceState *session) {
 void accel_session_data_subscribe(AccelServiceState *session, uint32_t samples_per_update,
                                   AccelDataHandler handler) {
   s_handler = handler;
-  s_samples_per_update = samples_per_update;
 }
 
 void accel_session_raw_data_subscribe(AccelServiceState *session, AccelSamplingRate sampling_rate,
                                       uint32_t samples_per_update, AccelRawDataHandler handler) {
   s_raw_handler = handler;
-  s_samples_per_update = samples_per_update;
 }
 
 void accel_session_data_unsubscribe(AccelServiceState *session) {
@@ -86,7 +81,6 @@ int accel_session_set_sampling_rate(AccelServiceState *session, AccelSamplingRat
 
 int accel_session_set_samples_per_update(AccelServiceState *session, uint32_t samples_per_update) {
   PBL_ASSERTN(session == ACCEL_SESSION_REF);
-  s_samples_per_update = samples_per_update;
   return 0;
 }
 
