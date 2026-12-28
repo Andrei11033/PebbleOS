@@ -36,7 +36,7 @@ pbl_clar_test(test_health_card_view
     pebble/apps/system/health/activity_detail_card.c
     pebble/apps/system/health/activity_summary_card.c
     pebble/apps/system/health/hr_detail_card.c
-    pebble/apps/system/health/hr_chart.c
+    pebble/apps/system/health/health_chart.c
     pebble/apps/system/health/hr_summary_card.c
     pebble/apps/system/health/sleep_detail_card.c
     pebble/apps/system/health/sleep_summary_card.c
@@ -170,7 +170,7 @@ pbl_clar_test(test_health_hr_summary_card
     tests/fixtures/resources/timeline_resource_table.auto.c
     pebble/apps/system/health/detail_card.c
     pebble/apps/system/health/hr_detail_card.c
-    pebble/apps/system/health/hr_chart.c
+    pebble/apps/system/health/health_chart.c
     pebble/apps/system/health/hr_summary_card.c
     pebble/applib/pbl_std/strftime.c
     pebble/applib/pbl_std/timelocal.c
@@ -298,7 +298,7 @@ pbl_clar_test(test_health_hr_detail_card
     tests/fixtures/resources/timeline_resource_table.auto.c
     pebble/apps/system/health/detail_card.c
     pebble/apps/system/health/hr_detail_card.c
-    pebble/apps/system/health/hr_chart.c
+    pebble/apps/system/health/health_chart.c
     pebble/applib/pbl_std/strftime.c
     pebble/applib/pbl_std/timelocal.c
   PLATFORMS emery gabbro flint
@@ -348,13 +348,13 @@ pbl_clar_test(test_health_detail_card
   TEST_IMAGES
 )
 
-pbl_clar_test(test_health_hr_chart
+pbl_clar_test(test_health_chart
   MODULES resources graphics_bitdepth gdraw text_render png time
   SOURCES
     pebble/applib/graphics/text_resources.c
     pebble/applib/pbl_std/strftime.c
     pebble/applib/pbl_std/timelocal.c
-    pebble/apps/system/health/hr_chart.c
+    pebble/apps/system/health/health_chart.c
     tests/fakes/fake_clock.c
     tests/fakes/fake_gbitmap_get_data_row.c
   PLATFORMS emery gabbro flint
